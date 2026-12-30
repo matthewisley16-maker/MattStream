@@ -10,6 +10,7 @@ This file covers **MattStream only**. Nothing about AnyStreamSite belongs in thi
 
 ### Fixed
 
+- **TV episodes stay out of Movies** - the scanner removed bracketed text (like `[1x01]`) before it looked for an episode marker, and it did not accept `1x02a` style markers, so episodes saved as `01 - Title [1x01].mp4` were classed as films. Markers in brackets now count, `1x02a`/`1x02b` count, and a leading episode number is read as part of the episode title. The show name then comes from the show folder, skipping folders like `Season 1` or `Extras`. Videos without a marker that sit inside a show's folder (extras, featurettes) now join that show as an *Extras* season instead of landing in Movies, and Play first episode / hero art skip those extras. Checked with a rescan of the real library: Movies now holds only the one film, and the show holds its 46 episodes plus 4 extras.
 - **TV casting uses the TV's own address when the router relays discovery** - on a network with two subnets, the router answers
 the TV discovery request itself, and the app tried to connect to that router instead of the TV. It now reads the TV's address
 from the address record inside the reply. Two parsing faults were fixed with it: names that point back into the packet, and

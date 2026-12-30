@@ -59,8 +59,9 @@ const TAG_REGEX = new RegExp(
 );
 
 const EPISODE_PATTERNS = [
-  { re: /\bs(\d{1,2})\s*e(\d{1,3})\b/i, season: 1, episode: 2 },
-  { re: /\b(\d{1,2})x(\d{2,3})\b/i, season: 1, episode: 2 },
+  { re: /\bs(\d{1,2})\s*[._-]?\s*e(\d{1,3})\b/i, season: 1, episode: 2 },
+  // "1x02a" and "1x02b" are common for paired episodes.
+  { re: /\b(\d{1,2})x(\d{2,3})[a-z]?\b/i, season: 1, episode: 2 },
   { re: /\bseason\s*(\d{1,2})\s*[-_ ]?\s*episode\s*(\d{1,3})\b/i, season: 1, episode: 2 },
   { re: /\bepisode\s*(\d{1,3})\b/i, season: null, episode: 1 },
   { re: /\bep\s*(\d{1,3})\b/i, season: null, episode: 1 },
@@ -114,7 +115,11 @@ function findEpisode(text) {
 // Turns a file name into something a person recognises.
 function parseMediaName(fileName) {
   let base = path.basename(String(fileName), path.extname(String(fileName)));
-  base = base.replace(/\[[^\]]*\]/g, ' ');
+  // Bracketed names are normally release tags, but many libraries also keep
+  // the episode marker there, like "[1x01]" or "[S01E02]". Keep those.
+  base = base.replace(/\[([^\]]*)\]/g, (whole, inner) =>
+    findEpisode(inner) ? ' ' + inner + ' ' : ' '
+  );
   base = base.replace(/[._]+/g, ' ');
   base = base.replace(/\s+/g, ' ').trim();
   base = stripReleaseGroup(base);
@@ -127,6 +132,13 @@ function parseMediaName(fileName) {
     let episodeTitle = tidy(
       stripReleaseGroup(base.slice(episode.index + episode.length)).replace(/^[-–—:|]\s*/, '')
     );
+    // "01 - The Nightmare Begins [1x01]": the number and title before the
+    // marker are the episode, not the show. The show comes from the folder.
+    const numbered = /^(\d{1,3})\s*[-–—.:)]?\s+(.+)$/.exec(series);
+    if (numbered) {
+      if (!episodeTitle) episodeTitle = tidy(numbered[2]);
+      series = '';
+    }
     return {
       kind: 'episode',
       series,
@@ -370,13 +382,69 @@ async function mapLimit(list, limit, worker) {
   return results;
 }
 
+// The folder that holds the show, skipping folders that only sort a show's
+// files: "Season 2", "Extras", "Specials" and the like.
+function showFolderName(dir) {
+  let current = dir;
+  for (let level = 0; level < 4; level += 1) {
+    const name = path.basename(current);
+    if (!/^(season|series)\s*\d+\b|^(specials?|extras?|bonus|featurettes?|behind the scenes|deleted scenes)\b/i.test(name)) {
+      return tidy(name);
+    }
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return '';
+}
+
+// Videos without an episode marker that sit inside a show's folder (an
+// "Extras" subfolder or a featurette beside the episodes) belong to that
+// show, not to Movies. They become season 0, the usual place for extras.
+function attachSpecials(items) {
+  const roots = new Map(); // lower-case show folder -> series name
+  for (const item of items) {
+    if (item.kind !== 'episode' || !item.series) continue;
+    let dir = path.dirname(item.path);
+    if (/^(season|series|specials?)\s*\d*\b/i.test(path.basename(dir))) dir = path.dirname(dir);
+    const key = dir.toLowerCase();
+    if (!roots.has(key)) roots.set(key, item.series);
+  }
+  if (!roots.size) return;
+  const counts = new Map();
+  for (const item of items) {
+    if (item.kind !== 'movie') continue;
+    let dir = path.dirname(item.path);
+    let series = null;
+    while (dir) {
+      const hit = roots.get(dir.toLowerCase());
+      if (hit) {
+        series = hit;
+        break;
+      }
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+    if (!series) continue;
+    const number = (counts.get(series) || 0) + 1;
+    counts.set(series, number);
+    item.kind = 'episode';
+    item.series = series;
+    item.seriesSort = sortTitle(series);
+    item.season = 0;
+    item.episode = number;
+    item.sortTitle = sortTitle(item.title);
+  }
+}
+
 function itemFromFile({ file, dir, collected, library, info, existing }) {
   const parsed = parseMediaName(file);
   const stat = fs.statSync(file);
   const ext = path.extname(file).toLowerCase();
 
   const series = parsed.kind === 'episode'
-    ? parsed.series || tidy(path.basename(dir).replace(/^(season|series)\s*\d+.*$/i, '')) || tidy(path.basename(path.dirname(dir)))
+    ? parsed.series || showFolderName(dir) || tidy(path.basename(path.dirname(dir)))
     : null;
 
   const bucket = collected.get(dir);
@@ -536,6 +604,8 @@ async function scanLibrary(library, options) {
     seen.add(item.id);
     items.push(item);
   }
+
+  attachSpecials(items);
 
   log(
     'scanned "' + library.name + '": ' + items.length + ' video' + (items.length === 1 ? '' : 's')

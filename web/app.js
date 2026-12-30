@@ -270,7 +270,10 @@ function derive() {
     for (const season of show.seasonNumbers) {
       show.seasons.get(season).sort((a, b) => a.episode - b.episode);
     }
-    show.artItem = show.episodes.find((ep) => ep.posterPath) || show.episodes[0];
+    show.artItem =
+      show.episodes.find((ep) => ep.posterPath) ||
+      show.episodes.find((ep) => (ep.season || 0) > 0) ||
+      show.episodes[0];
     show.backdropItem = show.episodes.find((ep) => ep.backdropPath) || show.artItem;
     show.addedAt = show.episodes.reduce((max, ep) => Math.max(max, ep.addedAt || 0), 0);
     const withYear = show.episodes.find((ep) => ep.year);
@@ -360,7 +363,10 @@ function makeCard(opts) {
 
 // Plays the episode a show should continue from: the one in progress, else the first.
 function playShow(show) {
-  const next = show.episodes.find((episode) => progressFor(episode)) || show.episodes[0];
+  const next =
+    show.episodes.find((episode) => progressFor(episode)) ||
+    show.episodes.find((episode) => (episode.season || 0) > 0) ||
+    show.episodes[0];
   if (!next) return;
   const watched = progressFor(next);
   openPlayer(next, watched ? watched.position : null);
@@ -545,7 +551,9 @@ function viewHome() {
 
   const { movies, shows } = state.derived;
 
-  const heroCandidates = movies.concat(shows.map((show) => show.episodes[0]));
+  const heroCandidates = movies.concat(
+    shows.map((show) => show.episodes.find((episode) => (episode.season || 0) > 0) || show.episodes[0])
+  );
   const hero =
     heroCandidates.find((item) => item.backdropPath) ||
     heroCandidates.find((item) => item.posterPath) ||
@@ -1206,7 +1214,8 @@ function openShowDialog(show) {
   );
 
   const resumable = show.episodes.find((ep) => progressFor(ep));
-  const next = resumable || show.episodes[0];
+  const next =
+    resumable || show.episodes.find((episode) => (episode.season || 0) > 0) || show.episodes[0];
   const actions = el('div', 'dialog-actions');
   const playBtn = el('button', 'btn is-primary');
   playBtn.type = 'button';
@@ -1243,7 +1252,7 @@ function openShowDialog(show) {
   };
 
   for (const seasonNumber of show.seasonNumbers) {
-    const button = el('button', null, 'Season ' + seasonNumber);
+    const button = el('button', null, seasonNumber === 0 ? 'Extras' : 'Season ' + seasonNumber);
     button.type = 'button';
     button.dataset.season = String(seasonNumber);
     button.addEventListener('click', () => showSeason(seasonNumber));
