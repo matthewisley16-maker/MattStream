@@ -6,6 +6,18 @@ release page; the version number only moves when the app changes in a way worth 
 
 This file covers **MattStream only**. Nothing about AnyStreamSite belongs in this repository.
 
+## 2026-12-30
+
+### Fixed
+
+- **TV casting uses the TV's own address when the router relays discovery** - on a network with two subnets, the router answers
+the TV discovery request itself, and the app tried to connect to that router instead of the TV. It now reads the TV's address
+from the address record inside the reply. Two parsing faults were fixed with it: names that point back into the packet, and
+records whose data names are compressed. It no longer falls back to the sender address unless the reply has no address.
+- **A TV cast that fails now says so** - if the TV accepts the command but cannot fetch the video (for example, the PC and
+the TV are on different networks), the server now returns a clear error naming the address the TV could not reach,
+instead of reporting success while the TV stays idle.
+
 ## 2026-11-17
 
 ### Fixed

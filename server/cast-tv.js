@@ -259,6 +259,24 @@ function makeCastTv({ dataDir, lanBase, log = () => {} }) {
       entry.mode = 'transcode';
       current = fallback;
       await new Promise((resolve) => setTimeout(resolve, 2500));
+      try {
+        current = (await session.playState()) || current;
+      } catch (err) {
+        /* keep what the load reported */
+      }
+    }
+
+    // Still idle after both routes means the set accepted the command but could
+    // not fetch the film. That is nearly always this PC being on a different
+    // network than the TV, so say that instead of claiming it is playing.
+    if (!current || current.playerState === 'IDLE' || current.idleReason === 'ERROR') {
+      session.close();
+      log('the TV could not load "' + item.title + '" from ' + base);
+      throw new Error(
+        'The TV could not load the video from ' +
+          base +
+          '. Check that the TV is on the same network as this PC.'
+      );
     }
 
     const previous = sessions.get(device.id);

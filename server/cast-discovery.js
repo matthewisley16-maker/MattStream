@@ -60,26 +60,33 @@ function readName(buf, offset) {
   return { name: labels.join('.'), next: jumped ? offset : at };
 }
 
-function record(name, type, data, out) {
+function record(buf, name, type, start, length, out) {
+  const end = start + length;
   if (type === RECORD_PTR) {
-    out.push({ kind: 'ptr', name, target: readName(data, 0).name });
+    out.push({ kind: 'ptr', name, target: readName(buf, start).name });
   } else if (type === 33) {
-    if (data.length < 7) return;
-    out.push({ kind: 'srv', name, port: data.readUInt16BE(4), target: readName(data, 6).name });
+    if (length < 7) return;
+    out.push({
+      kind: 'srv',
+      name,
+      port: buf.readUInt16BE(start + 4),
+      target: readName(buf, start + 6).name,
+    });
   } else if (type === 16) {
+    const data = buf.slice(start, end);
     const fields = {};
     let at = 0;
     while (at < data.length) {
-      const length = data[at];
-      const entry = data.slice(at + 1, at + 1 + length).toString('utf8');
+      const entryLength = data[at];
+      const entry = data.slice(at + 1, at + 1 + entryLength).toString('utf8');
       const eq = entry.indexOf('=');
       if (eq > 0) fields[entry.slice(0, eq)] = entry.slice(eq + 1);
-      at += 1 + length;
+      at += 1 + entryLength;
     }
     out.push({ kind: 'txt', name, fields });
   } else if (type === RECORD_A) {
-    if (data.length !== 4) return;
-    out.push({ kind: 'a', name, address: [...data].join('.') });
+    if (length !== 4) return;
+    out.push({ kind: 'a', name, address: [...buf.slice(start, end)].join('.') });
   }
 }
 
@@ -101,7 +108,9 @@ function parsePacket(buf) {
     const start = at + 10;
     at = start + length;
     if (at > buf.length) break;
-    record(name, type, buf.slice(start, at), records);
+    // Names inside the data may point back into the whole packet, so parse
+    // them against buf itself rather than the data slice.
+    record(buf, name, type, start, length, records);
   }
   return records;
 }
@@ -158,14 +167,16 @@ function collect(records) {
   const devices = new Map();
   const addresses = new Map();
   for (const entry of records) {
-    if (entry.kind === 'a') addresses.set(entry.name, entry.address);
+    if (entry.kind === 'a') addresses.set(String(entry.name).toLowerCase(), entry.address);
   }
   for (const entry of records) {
     if (entry.kind !== 'ptr' && entry.kind !== 'srv' && entry.kind !== 'txt') continue;
     const instance = entry.kind === 'ptr' ? entry.target : entry.name;
     if (!instance || !instance.endsWith(SERVICE)) continue;
     const device = devices.get(instance) || { instance, name: '', model: '', id: '' };
-    if (entry.from) device.address = entry.from;
+    // A router that relays mDNS between subnets answers from its own address,
+    // so the sender is only a fallback: the A record names the TV itself.
+    if (entry.from) device.from = entry.from;
     if (entry.kind === 'srv') {
       device.port = entry.port;
       device.host = entry.target;
@@ -185,7 +196,9 @@ async function discover(timeoutMs = 1500) {
   const { devices, addresses } = collect(first);
 
   // The service record names a host; a second round turns that into an IP.
-  const unknown = devices.filter((device) => device.host && !addresses.has(device.host));
+  const unknown = devices.filter(
+    (device) => device.host && !addresses.has(String(device.host).toLowerCase())
+  );
   if (unknown.length) {
     const second = await round(
       unknown.map((device) => ({ name: device.host, type: RECORD_A })),
@@ -198,7 +211,8 @@ async function discover(timeoutMs = 1500) {
   const list = [];
   for (const device of devices) {
     if (!device.port) continue;
-    const address = device.address || addresses.get(device.host) || '';
+    const address =
+      addresses.get(String(device.host || '').toLowerCase()) || device.from || '';
     if (!address) continue;
     list.push({
       name: device.name || device.instance.replace('.' + SERVICE, ''),
